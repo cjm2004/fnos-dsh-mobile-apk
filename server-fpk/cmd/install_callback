@@ -1,0 +1,10 @@
+#!/bin/bash
+set -u
+VAR_DIR="${TRIM_PKGVAR:-/var/apps/dshmobile/var}"
+APP_DIR="${TRIM_APPDEST:-/var/apps/dshmobile/target}"
+mkdir -p "${VAR_DIR}" 2>/dev/null
+if [ ! -f "${VAR_DIR}/config.json" ] && [ -f "${APP_DIR}/server/config.default.json" ]; then
+    cp "${APP_DIR}/server/config.default.json" "${VAR_DIR}/config.json" 2>/dev/null
+    chmod 600 "${VAR_DIR}/config.json" 2>/dev/null
+fi
+exit 0

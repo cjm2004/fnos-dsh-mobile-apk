@@ -1,0 +1,13 @@
+{
+  ".url": {
+    "dshmobile.main": {
+      "title": "DSH 手机端",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "protocol": "http",
+      "port": "18765",
+      "url": "/",
+      "allUsers": true
+    }
+  }
+}

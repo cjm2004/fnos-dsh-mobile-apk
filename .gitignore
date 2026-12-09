@@ -1,0 +1,16 @@
+# 私密：签名证书与本地配置
+keystore/
+*.jks
+*.keystore
+src/bridge/config.json
+src/bridge/bridge.log
+
+# 构建产物
+build/
+out/
+*.fpk
+node_modules/
+
+# 系统
+.DS_Store
+Thumbs.db

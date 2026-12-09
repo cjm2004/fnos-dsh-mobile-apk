@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<meta name="color-scheme" content="dark light">
+<meta name="format-detection" content="telephone=no">
+<title>DSH 手机端</title>
+<link rel="manifest" href="manifest.json">
+<script>
+/* v1.7 首屏无闪：在样式表之前先按 config.themeMode 定 <html data-theme>。
+   没有 localStorage（或解析失败）就按系统的 prefers-color-scheme 猜一个；
+   app.js 的 boot() 随后会再按「原生上报 > matchMedia」的顺序校准一次。 */
+(function () {
+  try {
+    var raw = window.localStorage && window.localStorage.getItem('dshm.config.v1');
+    var mode = 'system';
+    if (raw) {
+      var cfg = JSON.parse(raw);
+      if (cfg && cfg.themeMode) mode = String(cfg.themeMode);
+    }
+    var dark = true;
+    if (mode === 'light') dark = false;
+    else if (mode !== 'dark') {
+      var mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)');
+      dark = !(mq && mq.matches);
+    }
+    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  } catch (e) { /* 保持默认深色 */ }
+})();
+</script>
+<!-- ?v= 给 WebView / 浏览器做缓存穿透：升级后拿到的就是新的样式与脚本 -->
+<link rel="stylesheet" href="style.css?v=1.7.0">
+<!-- 兜底：万一 style.css 被 WebView / 代理缓存成旧版本，卡片 chip 也不能被 flex 压成竖排多行。
+     真正的样式在 style.css（.card-foot 一节），这里只是同一套规则的最小副本。 -->
+<style>
+.card-foot{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;flex-wrap:nowrap}
+.card-foot>.chip,.card-foot>.kids,.card-foot>.status-chip,.card-foot>.chip.cache{flex:0 0 auto;min-width:max-content;white-space:nowrap;word-break:keep-all}
+.card-foot>.chip>span,.card-foot>.chip .run-clock{white-space:nowrap;flex:0 0 auto}
+.card-foot>.card-cwd,.card-foot>.foot-path{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+</style>
+</head>
+<body>
+<div id="app" aria-live="polite"></div>
+<div id="upd-banner" class="upd-banner" hidden></div>
+<div id="banner" class="banner" hidden></div>
+<div id="toast" class="toast" hidden></div>
+<div id="modal" class="modal" hidden></div>
+<noscript><p style="padding:24px">需要启用 JavaScript 才能使用 DSH 手机端。</p></noscript>
+<script src="app.js?v=1.7.0"></script>
+</body>
+</html>

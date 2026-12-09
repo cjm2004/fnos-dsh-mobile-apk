@@ -1,0 +1,11 @@
+{
+  "port": 18765,
+  "host": "::",
+  "token": "<请自行生成：openssl rand -hex 16>",
+  "dshUrl": "http://127.0.0.1:13080",
+  "launchTokenLog": "/vol1/@appdata/Harness/harness.log",
+  "defaultCwd": "/vol1/@appshare/Harness",
+  "pollSeconds": 5,
+  "clientTimeZone": "Asia/Shanghai",
+  "attachmentsDir": "/vol1/@appshare/Harness/.dsh/attachments/v1"
+}

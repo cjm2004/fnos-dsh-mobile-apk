@@ -1,0 +1,17 @@
+Verifies
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): true
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
+Signer #1 certificate DN: CN=DSH Mobile, OU=DSH, O=DSH Mobile, L=Local, ST=Local, C=CN
+Signer #1 certificate SHA-256 digest: b66fc6b315b94b17d1b3ede2c584eb65903b9f05fa2a1473592dd95c7c139dc8
+Signer #1 certificate SHA-1 digest: c35425fdfc16e1d19f61ba1c48a72a375572d06d
+Signer #1 certificate MD5 digest: 8eaefe12fd6c23b1085b03b270685f92
+Signer #1 key algorithm: RSA
+Signer #1 key size (bits): 2048
+Signer #1 public key SHA-256 digest: a4bb884bcf96d126b4e57e52c12f75332f1a0b721e347a06cee055d380e9b663
+Signer #1 public key SHA-1 digest: e3e9fa0dbee0e3834748d37c01e261ea12a35dc3
+Signer #1 public key MD5 digest: d45e013c10da637afbf160f8e851b073

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 自适应图标前景：对话气泡 + 字母 D -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 气泡 -->
+    <path
+        android:fillColor="#FF4EA1FF"
+        android:pathData="M36,26 L72,26 A14,14 0 0 1 86,40 L86,62 A14,14 0 0 1 72,76 L56,76 L44,88 L44,76 L36,76 A14,14 0 0 1 22,62 L22,40 A14,14 0 0 1 36,26 Z" />
+
+    <!-- D 字干 -->
+    <path
+        android:fillColor="#FF08111C"
+        android:pathData="M45,40 L55,40 A13,13 0 0 1 55,66 L45,66 Z" />
+
+    <!-- D 字孔 -->
+    <path
+        android:fillColor="#FF4EA1FF"
+        android:pathData="M52,46 L55,46 A7,7 0 0 1 55,60 L52,60 Z" />
+</vector>

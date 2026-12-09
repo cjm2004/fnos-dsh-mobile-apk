@@ -1,0 +1,13 @@
+{
+  "name": "DSH 手机端",
+  "short_name": "DSH",
+  "description": "在手机上控制 NAS 上的 DSH 智能体",
+  "start_url": "index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f1115",
+  "theme_color": "#0f1115",
+  "lang": "zh-CN",
+  "icons": []
+}

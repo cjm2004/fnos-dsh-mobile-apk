@@ -1,0 +1,8 @@
+#!/bin/bash
+set -u
+# 升级后重启服务，配置与数据保留
+APP_DIR="${TRIM_APPDEST:-/var/apps/dshmobile/target}"
+bash "${APP_DIR}/cmd/main" stop >/dev/null 2>&1
+sleep 1
+bash "${APP_DIR}/cmd/main" start >/dev/null 2>&1
+exit 0

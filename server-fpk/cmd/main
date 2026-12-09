@@ -1,0 +1,154 @@
+#!/bin/bash
+# DSH 手机端 · dsh-bridge 生命周期脚本（start / stop / status + 内部守护 __guardian）
+# 说明：以 root 运行，因为要读 DSH(Harness 用户) 0400 的附件库与 harness.log，并接管旧的手动部署进程。
+set -u
+
+APP_NAME="dshmobile"
+APP_DIR="${TRIM_APPDEST:-/var/apps/dshmobile/target}"
+VAR_DIR="${TRIM_PKGVAR:-/var/apps/dshmobile/var}"
+PORT="${TRIM_SERVICE_PORT:-18765}"
+PID_FILE="${VAR_DIR}/bridge.pid"
+LOG_FILE="${VAR_DIR}/bridge.log"
+NODE_BIN="/var/apps/nodejs_v24/target/bin/node"
+SEED="${APP_DIR}/server/config.default.json"
+LEGACY_DIR="/vol1/@appshare/Harness/dshapk/bridge"
+
+mkdir -p "${VAR_DIR}" 2>/dev/null
+
+log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "${LOG_FILE}" 2>/dev/null; }
+fail() {
+    log "ERROR: $1"
+    if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then printf '%s %s: %s\n' "$(date '+%F %T')" "${APP_NAME}" "$1" >> "${TRIM_TEMP_LOGFILE}"; fi
+    echo "$1" >&2
+    exit 1
+}
+
+is_running() {
+    local pid
+    [ -f "${PID_FILE}" ] || return 1
+    pid="$(head -n 1 "${PID_FILE}" 2>/dev/null | tr -d '[:space:]')"
+    [ -n "${pid}" ] || { rm -f "${PID_FILE}"; return 1; }
+    kill -0 "${pid}" 2>/dev/null && return 0
+    rm -f "${PID_FILE}"
+    return 1
+}
+
+port_busy() {
+    if command -v ss >/dev/null 2>&1; then
+        ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${PORT}$"
+    else
+        return 1
+    fi
+}
+
+prepare_dirs() {
+    mkdir -p "${VAR_DIR}" 2>/dev/null
+    if [ ! -f "${VAR_DIR}/config.json" ] && [ -f "${SEED}" ]; then
+        cp "${SEED}" "${VAR_DIR}/config.json" 2>/dev/null
+        chmod 600 "${VAR_DIR}/config.json" 2>/dev/null
+        log "seeded config.json from package default"
+    fi
+}
+
+# 接管旧的手动部署：不动 /vol1 下的文件，只停进程，避免 18765 端口冲突
+takeover_legacy() {
+    if pgrep -f "dshapk/bridge/server.mjs" >/dev/null 2>&1 || pgrep -f "dshapk/bridge/start.sh" >/dev/null 2>&1; then
+        log "takeover: 停止旧的手动 dsh-bridge"
+        pkill -f "dshapk/bridge/start.sh" 2>/dev/null
+        pkill -f "dshapk/bridge/server.mjs" 2>/dev/null
+        local i=0
+        while [ "${i}" -lt 8 ]; do
+            pgrep -f "dshapk/bridge/server.mjs" >/dev/null 2>&1 || break
+            sleep 0.3
+            i=$((i + 1))
+        done
+        pkill -9 -f "dshapk/bridge/server.mjs" 2>/dev/null
+        rm -f "${LEGACY_DIR}/.bridge.pid" 2>/dev/null
+        log "takeover: 完成"
+    fi
+}
+
+export_env() {
+    export PATH="/var/apps/nodejs_v24/target/bin:${PATH}"
+    export DSH_BRIDGE_DATA="${VAR_DIR}"
+    export DSH_BRIDGE_WWW="${APP_DIR}/server/www"
+    export DSH_BRIDGE_PORT="${PORT}"
+    export DSH_BRIDGE_HOST="::"   # 双栈：同时接受 IPv4 与 IPv6（IPv6 DDNS 域名需要）
+    export DSH_BRIDGE_APK_DIR="${VAR_DIR}/apk"
+    export TZ="Asia/Shanghai"
+}
+
+guardian() {
+    local child="" fails=0 win=0 now rc
+    term_handler() {
+        log "guardian: 收到停止信号"
+        if [ -n "${child}" ] && kill -0 "${child}" 2>/dev/null; then
+            kill -TERM "${child}" 2>/dev/null
+            local i=0
+            while kill -0 "${child}" 2>/dev/null && [ "${i}" -lt 10 ]; do sleep 1; i=$((i + 1)); done
+            kill -KILL "${child}" 2>/dev/null
+        fi
+        rm -f "${PID_FILE}"
+        exit 0
+    }
+    trap term_handler TERM INT
+    log "guardian: 启动，端口 ${PORT}，数据 ${VAR_DIR}"
+    while true; do
+        now=$(date +%s)
+        if [ $((now - win)) -ge 60 ]; then win=${now}; fails=0; fi
+        if [ "${fails}" -ge 3 ]; then
+            log "guardian: 60 秒内重启 3 次，暂停 30 秒"
+            sleep 30; fails=0; win=0; continue
+        fi
+        export_env
+        "${NODE_BIN}" "${APP_DIR}/server/server.mjs" >> "${LOG_FILE}" 2>&1 &
+        child=$!
+        wait "${child}"
+        rc=$?
+        log "guardian: bridge 退出 rc=${rc}"
+        fails=$((fails + 1))
+        sleep 2
+    done
+}
+
+case "${1:-}" in
+start)
+    prepare_dirs
+    if is_running; then log "start: 已在运行"; exit 0; fi
+    takeover_legacy
+    if port_busy && ! pgrep -f "dshapk/bridge/server.mjs" >/dev/null 2>&1; then
+        fail "端口 ${PORT} 已被其它进程占用，请先在应用设置里改端口或停掉占用者"
+    fi
+    log "start: 端口 ${PORT}"
+    # 立刻返回：飞牛的应用启动有超时，健康检查交给守护进程在后台做
+    setsid bash "$0" __guardian >> "${LOG_FILE}" 2>&1 &
+    echo $! > "${PID_FILE}"
+    sleep 0.3
+    is_running || fail "服务启动失败，日志：${LOG_FILE}"
+    log "start: 已拉起守护进程 pid=$(cat "${PID_FILE}" 2>/dev/null)"
+    exit 0
+    ;;
+stop)
+    if ! is_running; then rm -f "${PID_FILE}"; log "stop: 未运行"; exit 0; fi
+    pid="$(cat "${PID_FILE}" 2>/dev/null | tr -d '[:space:]')"
+    log "stop: 停止 pid=${pid}"
+    kill -TERM "${pid}" 2>/dev/null
+    i=0
+    while kill -0 "${pid}" 2>/dev/null && [ "${i}" -lt 12 ]; do sleep 1; i=$((i + 1)); done
+    kill -KILL "${pid}" 2>/dev/null
+    pkill -f "${APP_DIR}/server/server.mjs" 2>/dev/null
+    rm -f "${PID_FILE}"
+    exit 0
+    ;;
+status)
+    if is_running; then log "status: running"; exit 0; fi
+    exit 1
+    ;;
+__guardian)
+    guardian
+    ;;
+*)
+    echo "usage: $0 {start|stop|status}" >&2
+    exit 2
+    ;;
+esac

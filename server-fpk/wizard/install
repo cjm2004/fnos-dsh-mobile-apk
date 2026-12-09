@@ -1,0 +1,28 @@
+[
+  {
+    "stepTitle": "关于 DSH 手机端",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "本应用是手机端网关：它连接本机 DSH（127.0.0.1:13080），并监听 18765 端口供安卓 App / 手机浏览器访问。"
+      },
+      {
+        "type": "tips",
+        "helpText": "安装后会自动停止旧的手动部署进程（/vol1/@appshare/Harness/dshapk/bridge），并把数据迁移到应用数据目录，访问令牌保持不变——手机 App 无需重新配置。"
+      }
+    ]
+  },
+  {
+    "stepTitle": "访问方式",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "局域网：http://<NAS IP>:18765  ·  IPv6 域名：http://nas1.192321.xyz:18765  ·  Tailscale：http://100.99.92.48:18765"
+      },
+      {
+        "type": "tips",
+        "helpText": "安卓 App 里填同样的地址 + 访问令牌（令牌见应用数据目录的 config.json，安装后可在「应用中心 → DSH 手机端 → 设置」查看日志位置）。"
+      }
+    ]
+  }
+]

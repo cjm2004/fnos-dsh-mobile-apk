@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 应用内安装 APK：允许 ApkFileProvider 分享的目录白名单。
+     只暴露 cache/apk 与 external-cache/apk 两个子目录（下载的安装包），
+     其余目录（含 SharedPreferences / 数据库 / 网页资源）一律不对外。 -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="apk_cache" path="apk/" />
+    <external-cache-path name="apk_external_cache" path="apk/" />
+</paths>
