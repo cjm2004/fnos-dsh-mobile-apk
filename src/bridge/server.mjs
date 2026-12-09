@@ -4,6 +4,7 @@
  * 上游协议见 docs/CONTRACT.md 第 2 节。
  */
 import http from 'node:http'
+import https from 'node:https'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
@@ -35,6 +36,11 @@ const DEFAULTS = {
   pollSeconds: 5,
   clientTimeZone: 'Asia/Shanghai',
   attachmentsDir: '/vol1/@appshare/Harness/.dsh/attachments/v1',
+  /* 应用更新来源：优先自建更新管理器（多个地址依次尝试），全失败再走 GitHub。
+     这些地址只在服务端使用，客户端只会看到 /m/version 与 /m/apk。 */
+  updateSources: ['http://nas.cjm666.cc.cd:18080', 'http://nas.192321.xyz:18080'],
+  updateAppKey: 'dsh-mobile',
+  githubRepo: 'cjm2004/dsh-mobile',
 }
 
 /* ---------- 基础工具 ---------- */
@@ -951,6 +957,7 @@ async function upstreamSearch(q, limit) {
 /* ---- 应用内升级：out/*.apk 里挑 versionCode 最大的 ---- */
 const APK_MIME = 'application/vnd.android.package-archive'
 const APK_DIRS = [
+  path.join(DATA_DIR, 'apk'),
   ...(process.env.DSH_BRIDGE_APK_DIR ? String(process.env.DSH_BRIDGE_APK_DIR).split(':').filter(Boolean).map((d) => path.resolve(d)) : []),
   path.resolve(HERE, '..', 'out'),
   path.resolve(HERE, '..', 'android', 'out'),
@@ -1083,6 +1090,100 @@ function apkInfo(force) {
     return { path: any.path, file: any.name, size: any.size, builtAt: any.mtime, available: false, versionCode: null, versionName: filenameVersion(any.name), versionFrom: null, sha256: null }
   }
   return best
+}
+
+/* ---------- 更新来源：服务端解析（客户端永远只看到 /m/*，看不到具体域名） ---------- */
+function verTuple(v) {
+  return String(v || '').split(/[^0-9]+/).filter(Boolean).map(function (n) { return Number(n) })
+}
+function verNewer(a, b) {
+  const x = verTuple(a), y = verTuple(b)
+  const n = Math.max(x.length, y.length)
+  for (let i = 0; i < n; i++) {
+    const p = x[i] || 0, q = y[i] || 0
+    if (p !== q) return p > q
+  }
+  return false
+}
+function httpFetch(target, opts) {
+  const o = opts || {}
+  return new Promise(function (resolve, reject) {
+    let u
+    try { u = new URL(target) } catch (e) { return reject(e) }
+    const mod = u.protocol === 'https:' ? https : http
+    const headers = Object.assign({ 'User-Agent': 'dsh-bridge-update' }, o.headers || {})
+    const req = mod.request({
+      protocol: u.protocol, hostname: u.hostname, port: u.port || (u.protocol === 'https:' ? 443 : 80),
+      path: u.pathname + u.search, method: 'GET', headers: headers,
+    }, function (res) {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume()
+        let next
+        try { next = new URL(res.headers.location, u).toString() } catch (e) { return reject(e) }
+        return resolve(httpFetch(next, o))
+      }
+      const chunks = []
+      res.on('data', function (d) { chunks.push(d) })
+      res.on('end', function () { resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }) })
+      res.on('error', reject)
+    })
+    req.setTimeout(Number(o.timeout) || 15000, function () { req.destroy(new Error('timeout')) })
+    req.on('error', reject)
+    req.end()
+  })
+}
+
+/* 依次尝试：更新管理器（域名列表）→ GitHub Release */
+async function remoteUpdate(localVersion) {
+  const sources = Array.isArray(cfg.updateSources) ? cfg.updateSources : []
+  const appKey = String(cfg.updateAppKey || 'dsh-mobile')
+  const cur = String(localVersion || '0')
+  for (const base of sources) {
+    try {
+      const url = String(base).replace(/\/+$/, '') + '/api/check-update?app_key=' + encodeURIComponent(appKey) + '&current_version=' + encodeURIComponent(cur)
+      const r = await httpFetch(url, { timeout: 8000 })
+      if (r.status !== 200) continue
+      const d = JSON.parse(r.body.toString('utf8'))
+      if (d && d.direct_url && d.version) {
+        return { versionName: String(d.version), size: Number(d.file_size) || 0, sha256: String(d.sha256 || '').toLowerCase(),
+                 url: d.direct_url, source: 'manager', notes: String(d.release_notes || '') }
+      }
+    } catch (e) { log('update source failed', String((e && e.message) || e)) }
+  }
+  try {
+    const repo = String(cfg.githubRepo || 'cjm2004/dsh-mobile')
+    const r = await httpFetch('https://api.github.com/repos/' + repo + '/releases/latest', {
+      headers: { Accept: 'application/vnd.github+json' }, timeout: 10000 })
+    if (r.status === 200) {
+      const d = JSON.parse(r.body.toString('utf8'))
+      const tag = String(d.tag_name || '').replace(/^v/, '')
+      const asset = (d.assets || []).filter(function (a) { return /\.apk$/i.test(a.name || '') })[0]
+      if (tag && asset) return { versionName: tag, size: Number(asset.size) || 0, sha256: '',
+                                url: asset.browser_download_url, source: 'github', notes: String(d.body || '') }
+    }
+  } catch (e) { log('github update failed', String((e && e.message) || e)) }
+  return null
+}
+
+/* 需要时把远端安装包落到本地 apk 目录（校验 sha256） */
+async function ensureRemoteApk(remote) {
+  const dir = path.join(DATA_DIR, 'apk')
+  try { fs.mkdirSync(dir, { recursive: true }) } catch {}
+  const name = 'dsh-mobile-' + remote.versionName + '.apk'
+  const dest = path.join(dir, name)
+  if (fs.existsSync(dest)) {
+    const h = crypto.createHash('sha256').update(fs.readFileSync(dest)).digest('hex')
+    if (!remote.sha256 || h === remote.sha256) return dest
+  }
+  const r = await httpFetch(remote.url, { timeout: 90000 })
+  if (r.status !== 200) throw new Error('download failed ' + r.status)
+  if (remote.sha256) {
+    const h = crypto.createHash('sha256').update(r.body).digest('hex')
+    if (h !== remote.sha256) throw new Error('sha256 mismatch')
+  }
+  fs.writeFileSync(dest, r.body)
+  log('update apk cached', name, r.body.length)
+  return dest
 }
 
 /* ---- 交互（问卷 / 审批） ---- */
@@ -2603,35 +2704,57 @@ async function handleApi(req, res, url, method) {
       return
     }
     if (method === 'GET' && p === '/m/version') {
-      const info = apkInfo(url.searchParams.get('refresh') === '1')
-      if (!info || !info.available) {
+      const local = apkInfo(url.searchParams.get('refresh') === '1')
+      let remote = null
+      try { remote = await remoteUpdate(local && local.versionName) } catch (e) { log('remote update check failed', String((e && e.message) || e)) }
+      let pick = null
+      if (local && local.available) {
+        pick = { versionName: local.versionName, versionCode: local.versionCode, size: local.size,
+                 sha256: local.sha256, builtAt: local.builtAt, file: local.file, source: 'local' }
+      }
+      if (remote && (!pick || verNewer(remote.versionName, pick.versionName))) {
+        pick = { versionName: remote.versionName, versionCode: pick ? pick.versionCode : null,
+                 size: remote.size || (pick && pick.size) || 0, sha256: remote.sha256 || '',
+                 builtAt: 0, file: null, source: remote.source }
+      }
+      if (!pick) {
         sendJSON(res, 200, {
           available: false,
-          versionName: info ? info.versionName : null,
-          versionCode: info ? info.versionCode : null,
+          versionName: null,
+          versionCode: null,
           apkPath: '/m/apk',
-          reason: info ? 'versionCode not parsed from apk' : 'no apk found under out/',
+          reason: 'no apk found',
         })
         return
       }
       sendJSON(res, 200, {
         available: true,
-        versionName: info.versionName,
-        versionCode: info.versionCode,
-        size: info.size,
-        sha256: info.sha256,
-        builtAt: info.builtAt,
+        versionName: pick.versionName,
+        versionCode: pick.versionCode,
+        size: pick.size,
+        sha256: pick.sha256,
+        builtAt: pick.builtAt,
         apkPath: '/m/apk',
-        file: info.file,
-        versionFrom: info.versionFrom,
+        file: pick.file,
+        source: pick.source,
       })
       return
     }
     if ((method === 'GET' || method === 'HEAD') && p === '/m/apk') {
-      const info = apkInfo(url.searchParams.get('refresh') === '1')
-      if (!info) { sendError(res, 404, 'apk not found', 'apk/not-found'); return }
-      const name = 'dsh-mobile-' + (info.versionName || String(info.versionCode) || 'latest') + '.apk'
-      sendFileResponse(req, res, info.path, { mime: APK_MIME, name: name, download: true })
+      const local = apkInfo(url.searchParams.get('refresh') === '1')
+      let remote = null
+      try { remote = await remoteUpdate(local && local.versionName) } catch (e) { log('remote update check failed', String((e && e.message) || e)) }
+      let filePath = local ? local.path : null
+      let name = 'dsh-mobile-' + ((local && local.versionName) || 'latest') + '.apk'
+      const remoteNewer = !!remote && (!local || !local.available || verNewer(remote.versionName, local.versionName))
+      if (remoteNewer) {
+        try {
+          filePath = await ensureRemoteApk(remote)
+          name = 'dsh-mobile-' + remote.versionName + '.apk'
+        } catch (e) { log('remote apk failed', String((e && e.message) || e)) }
+      }
+      if (!filePath) { sendError(res, 404, 'apk not found', 'apk/not-found'); return }
+      sendFileResponse(req, res, filePath, { mime: APK_MIME, name: name, download: true })
       return
     }
     if (method === 'GET' && p === '/m/search') {
