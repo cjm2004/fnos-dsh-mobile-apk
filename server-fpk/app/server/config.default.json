@@ -1,11 +1,17 @@
 {
   "port": 18765,
   "host": "::",
-  "token": "<请自行生成：openssl rand -hex 16>",
+  "token": "d5e896ce4e8ab17141a34914cd96747a",
   "dshUrl": "http://127.0.0.1:13080",
   "launchTokenLog": "/vol1/@appdata/Harness/harness.log",
-  "defaultCwd": "/vol1/@appshare/Harness",
+  "defaultCwd": "/vol1/@appshare/Harness/dshapk",
   "pollSeconds": 5,
   "clientTimeZone": "Asia/Shanghai",
-  "attachmentsDir": "/vol1/@appshare/Harness/.dsh/attachments/v1"
+  "attachmentsDir": "/vol1/@appshare/Harness/.dsh/attachments/v1",
+  "updateSources": [
+    "http://nas.cjm666.cc.cd:18080",
+    "http://nas.192321.xyz:18080"
+  ],
+  "updateAppKey": "dsh-mobile",
+  "githubRepo": "cjm2004/dsh-mobile"
 }
