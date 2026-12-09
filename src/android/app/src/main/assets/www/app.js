@@ -18,7 +18,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '1.7.0';
+  var APP_VERSION = '1.7.2';
   var W = (typeof window !== 'undefined') ? window : {};
   var HOST = W.DshHost || null;
   var CONFIG_KEY = 'dshm.config.v1';
@@ -506,6 +506,7 @@
       loading: false,
       loadingMore: false,
       sending: false,
+      steer: false,          /* true=插话（steer），false=排队（queue） */
       error: null,
       draft: '',
       scrollPinned: true,
@@ -524,6 +525,8 @@
     route: 'boot',
     params: {},
     sessions: [],
+    groupMode: 'workspace',   /* workspace=按工作区，time=按状态时间 */
+    wsOpen: {},
     search: '',
     serverTime: 0,
     listSig: '',
@@ -2532,7 +2535,7 @@
       return;
     }
     if (hasUploading()) { toast('附件还在上传，稍等一下'); return; }
-    var body = { mode: 'queue' };
+    var body = { mode: S.chat.steer ? 'steer' : 'queue' };
     if (text) body.text = text;
     if (atts.length) {
       body.attachments = atts.map(function (f) { return { kind: f.kind, receiptId: f.receiptId }; });
@@ -4254,6 +4257,60 @@
     return out.join('');
   }
 
+  /* ---------- 工作区分组（主页按 cwd 折叠） ---------- */
+  function wsName(cwd) {
+    var t = String(cwd || '').replace(/\/+$/, '');
+    if (!t) return '未指定工作区';
+    var parts = t.split('/').filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : t;
+  }
+
+  function workspaceGroups(items) {
+    var map = {}, order = [];
+    for (var i = 0; i < items.length; i++) {
+      var s = items[i];
+      var key = String(s.cwd || '') || '(none)';
+      var g = map[key];
+      if (!g) {
+        g = { key: key, cwd: String(s.cwd || ''), items: [], last: 0, total: 0,
+              def: { key: key, title: wsName(s.cwd), cls: 'ws', tone: 'plain' } };
+        map[key] = g; order.push(g);
+      }
+      g.items.push(s);
+      g.last = Math.max(g.last, Number(s.updatedAt) || 0, Number(s.lastAssistantTime) || 0);
+    }
+    order.sort(function (a, b) { return b.last - a.last; });
+    for (var j = 0; j < order.length; j++) {
+      order[j].items.sort(function (a, b) { return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0); });
+      order[j].total = order[j].items.length;
+    }
+    return order;
+  }
+
+  function wsHeadHtml(g, open) {
+    return '<h2 class="grp-h grp-h-ws ws-head" data-act="ws-toggle" data-ws="' + esc(g.key) + '">'
+      + '<span class="ws-chev">' + (open ? '▾' : '▸') + '</span>'
+      + '<span class="grp-t">' + esc(g.def.title) + '</span>'
+      + '<span class="grp-n">' + g.total + '</span>'
+      + (g.cwd ? '<span class="ws-path">' + esc(shortCwd(g.cwd)) + '</span>' : '')
+      + '</h2>';
+  }
+
+  function workspaceSectionsHtml(items) {
+    var groups = workspaceGroups(items);
+    var out = ['<div class="cards">'];
+    for (var i = 0; i < groups.length; i++) {
+      var g = groups[i];
+      var open = (S.wsOpen[g.key] !== undefined) ? !!S.wsOpen[g.key] : (i === 0);
+      out.push('<section class="grp grp-ws" data-ws="' + esc(g.key) + '">'
+        + wsHeadHtml(g, open)
+        + (open ? '<div class="grp-body">' + groupCardsHtml(g) + '</div>' : '')
+        + '</section>');
+    }
+    out.push('</div>');
+    return out.join('');
+  }
+
   function sectionsHtml(items) {
     var groups = groupSections(items);
     var out = ['<div class="cards">'];
@@ -4343,7 +4400,7 @@
       if (q && sr.loading) return '<div class="center-hint"><span class="spinner"></span> 正在搜索…</div>';
       return emptyListHtml();
     }
-    return sectionsHtml(items);
+    return (S.groupMode === 'workspace' ? workspaceSectionsHtml(items) : sectionsHtml(items));
   }
 
   function listCardsHtml() { return listBodyHtml(); }
@@ -4394,12 +4451,18 @@
       + '<input id="f-search" class="input search" type="search" placeholder="搜索会话、消息…" value="' + esc(S.search) + '" autocomplete="off">'
       + '<button class="chip-toggle srch-x" data-act="search-clear" aria-label="清空搜索"'
       + (String(S.search || '').trim() ? '' : ' hidden') + '>✕</button>'
+      + groupToggleHtml()
       + subagentToggleHtml()
       + '</div></div>'
       + '<div class="scroll" data-scroll="list">' + pullHtml()
       + '<div class="list-hint"><span>下拉刷新 · 长按会话管理</span>' + searchHintHtml() + unreadHintHtml() + '</div>'
       + '<div class="list-body">' + body + '</div></div>'
       + '</section>';
+  }
+
+  function groupToggleHtml() {
+    var ws = S.groupMode === 'workspace';
+    return '<button class="chip-toggle" data-act="group-toggle">' + (ws ? '按工作区' : '按时间') + '</button>';
   }
 
   function pullHtml() {
@@ -4579,6 +4642,7 @@
       + '<button class="icon-btn pick" data-act="pick-image" aria-label="发送图片">' + ICON.image + '</button>'
       + '<button class="icon-btn pick" data-act="pick-file" aria-label="发送文件">' + ICON.paperclip + '</button>'
       + '<textarea id="f-draft" class="draft" rows="1" placeholder="发消息…" autocomplete="off" spellcheck="false">' + esc(draft) + '</textarea>'
+      + '<button class="chip-toggle steer-chip' + (S.chat.steer ? ' on' : '') + '" data-act="steer-toggle" title="插话：不等当前回复结束，直接插入">' + (S.chat.steer ? '插话' : '排队') + '</button>'
       + '<button class="send-btn" data-act="send" aria-label="发送"' + (canSend ? '' : ' disabled') + '>' + ICON.send + '</button>'
       + '<input id="f-image" type="file" accept="image/*" multiple hidden>'
       + '<input id="f-file" type="file" accept="*/*" multiple hidden>'
@@ -5198,6 +5262,20 @@
     if (act === 'back') { goBack(); return; }
     if (act === 'goto-new') { nav('new', null); return; }
     if (act === 'goto-settings') { nav('settings', null); return; }
+    if (act === 'ws-toggle') {
+      var wk = el.getAttribute('data-ws') || '';
+      if (wk) { S.wsOpen[wk] = !((S.wsOpen[wk] !== undefined) ? S.wsOpen[wk] : true); render(); }
+      return;
+    }
+    if (act === 'group-toggle') {
+      S.groupMode = (S.groupMode === 'workspace') ? 'time' : 'workspace';
+      render(); return;
+    }
+    if (act === 'steer-toggle') {
+      S.chat.steer = !S.chat.steer;
+      toast(S.chat.steer ? '插话模式：回复进行中也会立即插入' : '排队模式：等当前回复结束后再发');
+      render(); return;
+    }
     if (act === 'open-session') { openSession(id); return; }
     if (act === 'rename-current') {
       var s0 = S.chat.session || findSession(S.chat.sessionId);
