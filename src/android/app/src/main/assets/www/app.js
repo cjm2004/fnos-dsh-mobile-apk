@@ -18,7 +18,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '1.7.2';
+  var APP_VERSION = '1.7.3';
   var W = (typeof window !== 'undefined') ? window : {};
   var HOST = W.DshHost || null;
   var CONFIG_KEY = 'dshm.config.v1';
@@ -2059,6 +2059,11 @@
   function apkUrl() {
     var info = updState().info || {};
     var p = String(info.apkPath || '/m/apk');
+    /* 安装器按 URL 缓存安装包：把版本塞进 query，避免「下载了新版却装了旧包」 */
+    if (!/[?&]v=/.test(p)) {
+      var tag = String(info.versionName || info.versionCode || '').trim();
+      if (tag) p += (p.indexOf('?') >= 0 ? '&' : '?') + 'v=' + encodeURIComponent(tag);
+    }
     var url;
     try { url = apiUrl(p); } catch (e) { return ''; }
     if (url.indexOf('t=') < 0) {
