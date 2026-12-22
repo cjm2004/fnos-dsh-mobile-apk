@@ -40,7 +40,7 @@ const DEFAULTS = {
      这些地址只在服务端使用，客户端只会看到 /m/version 与 /m/apk。 */
   updateSources: ['http://nas.cjm666.cc.cd:18080', 'http://nas.192321.xyz:18080'],
   updateAppKey: 'dsh-mobile',
-  githubRepo: 'cjm2004/dsh-mobile',
+  githubRepo: 'cjm2004/fnos-dsh-mobile-apk',
 }
 
 /* ---------- 基础工具 ---------- */
@@ -1145,7 +1145,8 @@ async function remoteUpdate(localVersion) {
       if (r.status !== 200) continue
       const d = JSON.parse(r.body.toString('utf8'))
       if (d && d.direct_url && d.version) {
-        return { versionName: String(d.version), size: Number(d.file_size) || 0, sha256: String(d.sha256 || '').toLowerCase(),
+        return { versionName: String(d.version), versionCode: Number(d.version_code) || null,
+                 size: Number(d.file_size) || 0, sha256: String(d.sha256 || '').toLowerCase(),
                  url: d.direct_url, source: 'manager', notes: String(d.release_notes || '') }
       }
     } catch (e) { log('update source failed', String((e && e.message) || e)) }
@@ -1601,7 +1602,11 @@ async function loadModelCatalog(force) {
   if (modelCatalogInflight) return modelCatalogInflight
   modelCatalogInflight = (async () => {
     try {
-      const value = await rpc('session/modelCatalog', {})
+      let value
+      try { value = await rpc('models/catalog', {}) } catch (e) {
+        if (e.code !== 'internal/http-404') throw e
+        value = await rpc('session/modelCatalog', {})
+      }
       const out = {
         default: (value && value.default) || null,
         routableProviders: Array.isArray(value && value.routableProviders) ? value.routableProviders : null,
@@ -2713,9 +2718,20 @@ async function handleApi(req, res, url, method) {
                  sha256: local.sha256, builtAt: local.builtAt, file: local.file, source: 'local' }
       }
       if (remote && (!pick || verNewer(remote.versionName, pick.versionName))) {
-        pick = { versionName: remote.versionName, versionCode: pick ? pick.versionCode : null,
-                 size: remote.size || (pick && pick.size) || 0, sha256: remote.sha256 || '',
-                 builtAt: 0, file: null, source: remote.source }
+        /* 远端版本命中：先把包下载/缓存到本地，再用 aapt2 解析出真实 versionCode，
+           这样老版本 App（只认 versionCode）也能正确判断与安装。 */
+        let cached = null
+        try {
+          const p2 = await ensureRemoteApk(remote)
+          const inf = apkInfo(true)
+          if (inf && inf.path === p2 && inf.available) cached = inf
+        } catch (e) { log('remote cache failed', String((e && e.message) || e)) }
+        pick = cached
+          ? { versionName: cached.versionName || remote.versionName, versionCode: remote.versionCode || cached.versionCode,
+              size: cached.size, sha256: cached.sha256, builtAt: cached.builtAt, file: cached.file, source: remote.source }
+          : { versionName: remote.versionName, versionCode: remote.versionCode || null,
+              size: remote.size || (pick && pick.size) || 0, sha256: remote.sha256 || '',
+              builtAt: 0, file: null, source: remote.source }
       }
       if (!pick) {
         sendJSON(res, 200, {
@@ -2727,6 +2743,11 @@ async function handleApi(req, res, url, method) {
         })
         return
       }
+      log('version request', (req.socket && req.socket.remoteAddress) || '-', 'ua=' + String((req.headers['user-agent'] || '')).slice(0, 40),
+          'name=' + pick.versionName, 'code=' + pick.versionCode, 'source=' + pick.source, 'apkPath=' + ('/m/apk?v=' + pick.versionName))
+      /* apkPath 带上版本标记：App 的原生安装器按 URL 缓存安装包，
+         若所有版本共用 /m/apk，会复用上一次下载的旧包（安装后仍是旧版本）。 */
+      const apkPath = '/m/apk?v=' + encodeURIComponent(String(pick.versionName || pick.versionCode || 'latest'))
       sendJSON(res, 200, {
         available: true,
         versionName: pick.versionName,
@@ -2734,7 +2755,7 @@ async function handleApi(req, res, url, method) {
         size: pick.size,
         sha256: pick.sha256,
         builtAt: pick.builtAt,
-        apkPath: '/m/apk',
+        apkPath: apkPath,
         file: pick.file,
         source: pick.source,
       })
@@ -2754,6 +2775,14 @@ async function handleApi(req, res, url, method) {
         } catch (e) { log('remote apk failed', String((e && e.message) || e)) }
       }
       if (!filePath) { sendError(res, 404, 'apk not found', 'apk/not-found'); return }
+      let apkVer = '?'
+      try {
+        const st0 = fs.statSync(filePath)
+        const sha = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex')
+        apkVer = String((apkInfo(true) || {}).versionName || '?')
+        log('apk served', (req.socket && req.socket.remoteAddress) || '-', path.basename(filePath),
+            Math.floor(st0.size / 1024) + 'KB', 'ver=' + apkVer, 'sha=' + sha.slice(0, 12), 'requested-version=' + String(url.searchParams.get('v') || '').replace(/[^0-9.]/g, '').slice(0, 30))
+      } catch (e) {}
       sendFileResponse(req, res, filePath, { mime: APK_MIME, name: name, download: true })
       return
     }

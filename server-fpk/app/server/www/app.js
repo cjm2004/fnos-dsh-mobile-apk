@@ -18,7 +18,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '1.7.0';
+  var APP_VERSION = '1.7.4';
   var W = (typeof window !== 'undefined') ? window : {};
   var HOST = W.DshHost || null;
   var CONFIG_KEY = 'dshm.config.v1';
@@ -506,6 +506,7 @@
       loading: false,
       loadingMore: false,
       sending: false,
+      steer: false,          /* true=插话（steer），false=排队（queue） */
       error: null,
       draft: '',
       scrollPinned: true,
@@ -524,6 +525,8 @@
     route: 'boot',
     params: {},
     sessions: [],
+    groupMode: 'workspace',   /* workspace=按工作区，time=按状态时间 */
+    wsOpen: {},
     search: '',
     serverTime: 0,
     listSig: '',
@@ -2056,6 +2059,11 @@
   function apkUrl() {
     var info = updState().info || {};
     var p = String(info.apkPath || '/m/apk');
+    /* 安装器按 URL 缓存安装包：把版本塞进 query，避免「下载了新版却装了旧包」 */
+    if (!/[?&]v=/.test(p)) {
+      var tag = String(info.versionName || info.versionCode || '').trim();
+      if (tag) p += (p.indexOf('?') >= 0 ? '&' : '?') + 'v=' + encodeURIComponent(tag);
+    }
     var url;
     try { url = apiUrl(p); } catch (e) { return ''; }
     if (url.indexOf('t=') < 0) {
@@ -2532,7 +2540,7 @@
       return;
     }
     if (hasUploading()) { toast('附件还在上传，稍等一下'); return; }
-    var body = { mode: 'queue' };
+    var body = { mode: S.chat.steer ? 'steer' : 'queue' };
     if (text) body.text = text;
     if (atts.length) {
       body.attachments = atts.map(function (f) { return { kind: f.kind, receiptId: f.receiptId }; });
@@ -3085,7 +3093,7 @@
   var IMG_EXT = { png: 1, jpg: 1, jpeg: 1, gif: 1, webp: 1, bmp: 1, svg: 1, avif: 1 };
   var TXT_EXT = { txt: 1, md: 1, markdown: 1, json: 1, jsonl: 1, js: 1, mjs: 1, cjs: 1, ts: 1, css: 1,
     html: 1, htm: 1, log: 1, sh: 1, bash: 1, py: 1, yml: 1, yaml: 1, xml: 1, csv: 1, tsv: 1,
-    toml: 1, ini: 1, conf: 1, env: 1, sql: 1, java: 1, c: 1, h: 1, cpp: 1, go: 1, rs: 1, rb: 1, php: 1 };
+    toml: 1, ini: 1, conf: 1, env: 1, sql: 1, java: 1, c: 1, h: 1, cpp: 1, go: 1, rs: 1, rb: 1, php: 1, tsx: 1, jsx: 1, vue: 1, svelte: 1, kt: 1, swift: 1, cs: 1, ps1: 1 };
 
   function extOf(name) {
     var s = String(name || '');
@@ -3177,16 +3185,21 @@
     if (kind === 'text' && it.path) {
       S.view = { title: String(it.name || '文本'), kind: 'text', src: '', path: it.path, name: it.name, text: '', loading: true, clipped: false };
       openModal({ kind: 'viewer' });
+      var pendingView = S.view;
       apiRaw('/m/file?sid=' + encodeURIComponent(sid) + '&path=' + encodeURIComponent(it.path), 25000)
         .then(function (text) {
+          if (S.view !== pendingView) return;
           var cut = sliceByBytes(text, TEXT_PREVIEW_BYTES);
           S.view.text = cut.text;
+          S.view.isHtml = /[.]html?$/i.test(String(it.name || '')) && !cut.clipped;
+          S.view.showHtml = S.view.isHtml;
           S.view.clipped = cut.clipped;
           S.view.loading = false;
           if (S.modal && S.modal.kind === 'viewer') renderModal();
         })
         .catch(function (err) {
           S.view.loading = false;
+          if (S.view !== pendingView) return;
           S.view.text = '读取失败：' + fallbackMsg(err);
           if (S.modal && S.modal.kind === 'viewer') renderModal();
         });
@@ -3262,12 +3275,28 @@
     } else {
       body = '<div class="viewer-body"><pre class="view-text">' + esc(v.text || '') + '</pre></div>';
     }
+    var toggle = '';
+    if (v.isHtml) {
+      toggle = '<div class="sheet-note"><button class="btn ghost" data-act="toggle-html-preview">' + (v.showHtml ? '查看源码' : '预览网页') + '</button> · 离线预览：不运行脚本、不加载外部资源。</div>';
+      if (v.showHtml) {
+        var policy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'";
+        var staticDoc = document.createElement('template');
+        staticDoc.innerHTML = v.text;
+        staticDoc.content.querySelectorAll('meta, script, link, base, a, area, form, iframe, frame, object, embed, svg, template').forEach(function (node) {
+          if (node.matches('a, area')) { node.removeAttribute('href'); node.removeAttribute('ping'); }
+          else if (node.matches('form')) { node.removeAttribute('action'); }
+          else node.remove();
+        });
+        var doc = '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + policy + '">' + staticDoc.innerHTML;
+        body = '<div class="viewer-body"><iframe class="view-html" sandbox="" referrerpolicy="no-referrer" title="静态 HTML 预览" srcdoc="' + esc(doc) + '"></iframe></div>';
+      }
+    }
     var note = (!v.loading && v.clipped) ? '<div class="sheet-note">只显示前 200KB，完整内容请下载。</div>' : '';
     var dl = (v.path || v.src)
       ? '<div class="sheet-foot"><button class="btn ghost grow" data-act="sheet-close">关闭</button>'
         + '<button class="btn primary grow" data-act="save-view">' + ICON.download + ' 下载到手机</button></div>'
       : '';
-    return '<div class="sheet viewer-sheet">' + head + body + note + dl + '</div>';
+    return '<div class="sheet viewer-sheet">' + head + toggle + body + note + dl + '</div>';
   }
 
   /* ================================================================== *
@@ -4254,6 +4283,60 @@
     return out.join('');
   }
 
+  /* ---------- 工作区分组（主页按 cwd 折叠） ---------- */
+  function wsName(cwd) {
+    var t = String(cwd || '').replace(/\/+$/, '');
+    if (!t) return '未指定工作区';
+    var parts = t.split('/').filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : t;
+  }
+
+  function workspaceGroups(items) {
+    var map = {}, order = [];
+    for (var i = 0; i < items.length; i++) {
+      var s = items[i];
+      var key = String(s.cwd || '') || '(none)';
+      var g = map[key];
+      if (!g) {
+        g = { key: key, cwd: String(s.cwd || ''), items: [], last: 0, total: 0,
+              def: { key: key, title: wsName(s.cwd), cls: 'ws', tone: 'plain' } };
+        map[key] = g; order.push(g);
+      }
+      g.items.push(s);
+      g.last = Math.max(g.last, Number(s.updatedAt) || 0, Number(s.lastAssistantTime) || 0);
+    }
+    order.sort(function (a, b) { return b.last - a.last; });
+    for (var j = 0; j < order.length; j++) {
+      order[j].items.sort(function (a, b) { return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0); });
+      order[j].total = order[j].items.length;
+    }
+    return order;
+  }
+
+  function wsHeadHtml(g, open) {
+    return '<h2 class="grp-h grp-h-ws ws-head" data-act="ws-toggle" data-ws="' + esc(g.key) + '">'
+      + '<span class="ws-chev">' + (open ? '▾' : '▸') + '</span>'
+      + '<span class="grp-t">' + esc(g.def.title) + '</span>'
+      + '<span class="grp-n">' + g.total + '</span>'
+      + (g.cwd ? '<span class="ws-path">' + esc(shortCwd(g.cwd)) + '</span>' : '')
+      + '</h2>';
+  }
+
+  function workspaceSectionsHtml(items) {
+    var groups = workspaceGroups(items);
+    var out = ['<div class="cards">'];
+    for (var i = 0; i < groups.length; i++) {
+      var g = groups[i];
+      var open = (S.wsOpen[g.key] !== undefined) ? !!S.wsOpen[g.key] : (i === 0);
+      out.push('<section class="grp grp-ws" data-ws="' + esc(g.key) + '">'
+        + wsHeadHtml(g, open)
+        + (open ? '<div class="grp-body">' + groupCardsHtml(g) + '</div>' : '')
+        + '</section>');
+    }
+    out.push('</div>');
+    return out.join('');
+  }
+
   function sectionsHtml(items) {
     var groups = groupSections(items);
     var out = ['<div class="cards">'];
@@ -4343,7 +4426,7 @@
       if (q && sr.loading) return '<div class="center-hint"><span class="spinner"></span> 正在搜索…</div>';
       return emptyListHtml();
     }
-    return sectionsHtml(items);
+    return (S.groupMode === 'workspace' ? workspaceSectionsHtml(items) : sectionsHtml(items));
   }
 
   function listCardsHtml() { return listBodyHtml(); }
@@ -4394,12 +4477,18 @@
       + '<input id="f-search" class="input search" type="search" placeholder="搜索会话、消息…" value="' + esc(S.search) + '" autocomplete="off">'
       + '<button class="chip-toggle srch-x" data-act="search-clear" aria-label="清空搜索"'
       + (String(S.search || '').trim() ? '' : ' hidden') + '>✕</button>'
+      + groupToggleHtml()
       + subagentToggleHtml()
       + '</div></div>'
       + '<div class="scroll" data-scroll="list">' + pullHtml()
       + '<div class="list-hint"><span>下拉刷新 · 长按会话管理</span>' + searchHintHtml() + unreadHintHtml() + '</div>'
       + '<div class="list-body">' + body + '</div></div>'
       + '</section>';
+  }
+
+  function groupToggleHtml() {
+    var ws = S.groupMode === 'workspace';
+    return '<button class="chip-toggle" data-act="group-toggle">' + (ws ? '按工作区' : '按时间') + '</button>';
   }
 
   function pullHtml() {
@@ -4579,6 +4668,7 @@
       + '<button class="icon-btn pick" data-act="pick-image" aria-label="发送图片">' + ICON.image + '</button>'
       + '<button class="icon-btn pick" data-act="pick-file" aria-label="发送文件">' + ICON.paperclip + '</button>'
       + '<textarea id="f-draft" class="draft" rows="1" placeholder="发消息…" autocomplete="off" spellcheck="false">' + esc(draft) + '</textarea>'
+      + '<button class="chip-toggle steer-chip' + (S.chat.steer ? ' on' : '') + '" data-act="steer-toggle" title="插话：不等当前回复结束，直接插入">' + (S.chat.steer ? '插话' : '排队') + '</button>'
       + '<button class="send-btn" data-act="send" aria-label="发送"' + (canSend ? '' : ' disabled') + '>' + ICON.send + '</button>'
       + '<input id="f-image" type="file" accept="image/*" multiple hidden>'
       + '<input id="f-file" type="file" accept="*/*" multiple hidden>'
@@ -5198,6 +5288,20 @@
     if (act === 'back') { goBack(); return; }
     if (act === 'goto-new') { nav('new', null); return; }
     if (act === 'goto-settings') { nav('settings', null); return; }
+    if (act === 'ws-toggle') {
+      var wk = el.getAttribute('data-ws') || '';
+      if (wk) { S.wsOpen[wk] = !((S.wsOpen[wk] !== undefined) ? S.wsOpen[wk] : true); render(); }
+      return;
+    }
+    if (act === 'group-toggle') {
+      S.groupMode = (S.groupMode === 'workspace') ? 'time' : 'workspace';
+      render(); return;
+    }
+    if (act === 'steer-toggle') {
+      S.chat.steer = !S.chat.steer;
+      toast(S.chat.steer ? '插话模式：回复进行中也会立即插入' : '排队模式：等当前回复结束后再发');
+      render(); return;
+    }
     if (act === 'open-session') { openSession(id); return; }
     if (act === 'rename-current') {
       var s0 = S.chat.session || findSession(S.chat.sessionId);
@@ -5266,6 +5370,7 @@
       return;
     }
     if (act === 'save-deliv') { saveDeliverable(el.getAttribute('data-idx')); return; }
+    if (act === 'toggle-html-preview' && S.view && S.view.isHtml) { S.view.showHtml = !S.view.showHtml; renderModal(); return; }
     if (act === 'save-view') { saveView(); return; }
     if (act === 'save-file') {
       downloadFile(el.getAttribute('data-src') || '', el.getAttribute('data-name') || '附件', 'dl-' + Date.now());

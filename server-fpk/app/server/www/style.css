@@ -699,6 +699,7 @@ button.chip { min-height: 40px; padding: 8px 12px; font-size: 12px; border: 1px 
 .deliv-name { font-size: 13.5px; }
 .deliv-desc { font-size: 11px; color: var(--muted); }
 .deliv-size { flex: 0 0 auto; font-size: 11px; color: var(--muted); }
+.view-html{display:block;width:100%;height:55vh;border:0;background:white}
 .viewer-body { overflow: auto; max-height: 62vh; background: var(--code-bg); }
 .viewer-body.image { display: flex; align-items: center; justify-content: center; padding: 10px; }
 .view-img { max-width: 100%; max-height: 60vh; object-fit: contain; }
@@ -1050,3 +1051,10 @@ mark { background: var(--mark-bg); color: var(--mark-fg); border-radius: 3px; pa
   color: var(--accent-2); background: var(--accent-soft);
   font-variant-numeric: tabular-nums; letter-spacing: .2px;
 }
+
+/* 工作区分组 */
+.ws-head{display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none}
+.ws-chev{width:14px;font-size:12px;color:var(--muted);flex:none}
+.ws-path{margin-left:auto;font-size:11px;color:var(--dim);max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.steer-chip{margin-right:6px;font-size:12px}
+.chip-toggle.on{background:var(--accent);color:#fff;border-color:transparent}

@@ -99,10 +99,19 @@ log "aapt2 compile 资源"
 
 # ---------- 4. aapt2 link ----------
 log "aapt2 link 资源 + 生成 R.java"
+# aapt2 的 --version-code/--version-name 只在清单缺失该属性时才注入，
+# 所以生成一份改了版本号的清单副本，link 时用它。
+MANIFEST_PATCHED="$BUILD_DIR/AndroidManifest.xml"
+sed -e 's/android:versionCode="[^"]*"/android:versionCode="'"$VERSION_CODE"'"/' \
+    -e 's/android:versionName="[^"]*"/android:versionName="'"$VERSION_NAME"'"/' \
+    "$MANIFEST" > "$MANIFEST_PATCHED"
+grep -q "android:versionName=\"$VERSION_NAME\"" "$MANIFEST_PATCHED" || fail "清单版本号注入失败"
+echo "  manifest -> versionCode=$VERSION_CODE versionName=$VERSION_NAME"
+
 "$BUILD_TOOLS/aapt2" link \
   -o "$BUILD_DIR/base-unsigned.apk" \
   -I "$ANDROID_JAR" \
-  --manifest "$MANIFEST" \
+  --manifest "$MANIFEST_PATCHED" \
   -A "$ASSETS_DIR" \
   --java "$BUILD_DIR/gen" \
   --min-sdk-version "$MIN_SDK" \
@@ -179,7 +188,9 @@ grep -q "res/xml/file_paths.xml" "$BUILD_DIR/entries-all.txt" || fail "APK 缺�
 
 echo
 log "aapt2 dump badging（包信息）"
-"$BUILD_TOOLS/aapt2" dump badging "$FINAL_APK" | tee "$OUT_DIR/badging.txt" | head -14
+"$BUILD_TOOLS/aapt2" dump badging "$FINAL_APK" > "$OUT_DIR/badging.txt"
+grep -Fq "versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" "$OUT_DIR/badging.txt" || fail "APK version mismatch"
+sed -n '1,14p' "$OUT_DIR/badging.txt"
 
 log "dex 内类清单"
 "$BUILD_TOOLS/dexdump" -l plain "$BUILD_DIR/dex/classes.dex" 2>/dev/null \

@@ -18,7 +18,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '1.7.3';
+  var APP_VERSION = '1.7.4';
   var W = (typeof window !== 'undefined') ? window : {};
   var HOST = W.DshHost || null;
   var CONFIG_KEY = 'dshm.config.v1';
@@ -3093,7 +3093,7 @@
   var IMG_EXT = { png: 1, jpg: 1, jpeg: 1, gif: 1, webp: 1, bmp: 1, svg: 1, avif: 1 };
   var TXT_EXT = { txt: 1, md: 1, markdown: 1, json: 1, jsonl: 1, js: 1, mjs: 1, cjs: 1, ts: 1, css: 1,
     html: 1, htm: 1, log: 1, sh: 1, bash: 1, py: 1, yml: 1, yaml: 1, xml: 1, csv: 1, tsv: 1,
-    toml: 1, ini: 1, conf: 1, env: 1, sql: 1, java: 1, c: 1, h: 1, cpp: 1, go: 1, rs: 1, rb: 1, php: 1 };
+    toml: 1, ini: 1, conf: 1, env: 1, sql: 1, java: 1, c: 1, h: 1, cpp: 1, go: 1, rs: 1, rb: 1, php: 1, tsx: 1, jsx: 1, vue: 1, svelte: 1, kt: 1, swift: 1, cs: 1, ps1: 1 };
 
   function extOf(name) {
     var s = String(name || '');
@@ -3185,16 +3185,21 @@
     if (kind === 'text' && it.path) {
       S.view = { title: String(it.name || '文本'), kind: 'text', src: '', path: it.path, name: it.name, text: '', loading: true, clipped: false };
       openModal({ kind: 'viewer' });
+      var pendingView = S.view;
       apiRaw('/m/file?sid=' + encodeURIComponent(sid) + '&path=' + encodeURIComponent(it.path), 25000)
         .then(function (text) {
+          if (S.view !== pendingView) return;
           var cut = sliceByBytes(text, TEXT_PREVIEW_BYTES);
           S.view.text = cut.text;
+          S.view.isHtml = /[.]html?$/i.test(String(it.name || '')) && !cut.clipped;
+          S.view.showHtml = S.view.isHtml;
           S.view.clipped = cut.clipped;
           S.view.loading = false;
           if (S.modal && S.modal.kind === 'viewer') renderModal();
         })
         .catch(function (err) {
           S.view.loading = false;
+          if (S.view !== pendingView) return;
           S.view.text = '读取失败：' + fallbackMsg(err);
           if (S.modal && S.modal.kind === 'viewer') renderModal();
         });
@@ -3270,12 +3275,28 @@
     } else {
       body = '<div class="viewer-body"><pre class="view-text">' + esc(v.text || '') + '</pre></div>';
     }
+    var toggle = '';
+    if (v.isHtml) {
+      toggle = '<div class="sheet-note"><button class="btn ghost" data-act="toggle-html-preview">' + (v.showHtml ? '查看源码' : '预览网页') + '</button> · 离线预览：不运行脚本、不加载外部资源。</div>';
+      if (v.showHtml) {
+        var policy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'";
+        var staticDoc = document.createElement('template');
+        staticDoc.innerHTML = v.text;
+        staticDoc.content.querySelectorAll('meta, script, link, base, a, area, form, iframe, frame, object, embed, svg, template').forEach(function (node) {
+          if (node.matches('a, area')) { node.removeAttribute('href'); node.removeAttribute('ping'); }
+          else if (node.matches('form')) { node.removeAttribute('action'); }
+          else node.remove();
+        });
+        var doc = '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + policy + '">' + staticDoc.innerHTML;
+        body = '<div class="viewer-body"><iframe class="view-html" sandbox="" referrerpolicy="no-referrer" title="静态 HTML 预览" srcdoc="' + esc(doc) + '"></iframe></div>';
+      }
+    }
     var note = (!v.loading && v.clipped) ? '<div class="sheet-note">只显示前 200KB，完整内容请下载。</div>' : '';
     var dl = (v.path || v.src)
       ? '<div class="sheet-foot"><button class="btn ghost grow" data-act="sheet-close">关闭</button>'
         + '<button class="btn primary grow" data-act="save-view">' + ICON.download + ' 下载到手机</button></div>'
       : '';
-    return '<div class="sheet viewer-sheet">' + head + body + note + dl + '</div>';
+    return '<div class="sheet viewer-sheet">' + head + toggle + body + note + dl + '</div>';
   }
 
   /* ================================================================== *
@@ -5349,6 +5370,7 @@
       return;
     }
     if (act === 'save-deliv') { saveDeliverable(el.getAttribute('data-idx')); return; }
+    if (act === 'toggle-html-preview' && S.view && S.view.isHtml) { S.view.showHtml = !S.view.showHtml; renderModal(); return; }
     if (act === 'save-view') { saveView(); return; }
     if (act === 'save-file') {
       downloadFile(el.getAttribute('data-src') || '', el.getAttribute('data-name') || '附件', 'dl-' + Date.now());

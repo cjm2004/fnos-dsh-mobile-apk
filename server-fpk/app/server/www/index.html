@@ -31,7 +31,7 @@
 })();
 </script>
 <!-- ?v= 给 WebView / 浏览器做缓存穿透：升级后拿到的就是新的样式与脚本 -->
-<link rel="stylesheet" href="style.css?v=1.7.0">
+<link rel="stylesheet" href="style.css?v=1.7.4">
 <!-- 兜底：万一 style.css 被 WebView / 代理缓存成旧版本，卡片 chip 也不能被 flex 压成竖排多行。
      真正的样式在 style.css（.card-foot 一节），这里只是同一套规则的最小副本。 -->
 <style>
@@ -48,6 +48,6 @@
 <div id="toast" class="toast" hidden></div>
 <div id="modal" class="modal" hidden></div>
 <noscript><p style="padding:24px">需要启用 JavaScript 才能使用 DSH 手机端。</p></noscript>
-<script src="app.js?v=1.7.0"></script>
+<script src="app.js?v=1.7.4"></script>
 </body>
 </html>
